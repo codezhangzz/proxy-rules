@@ -287,10 +287,19 @@ function main(config) {
 
   var mainGroup = { name: mainName, type: 'select', proxies: mainMembers };
 
+  // 自定义 GLOBAL 组：覆盖 Mihomo/Clash 内核默认平铺全部节点的行为，
+  // 全局模式下也复用脚本建好的分组（默认指向主入口）。
+  var globalGroup = {
+    name: 'GLOBAL',
+    type: 'select',
+    proxies: [mainName].concat(mainMembers)
+  };
+
   // 订阅原有分组（自动选择、故障转移等）原样保留，统一排到最后
   var kept = [];
   for (var g3 = 0; g3 < groups.length; g3++) {
     if (replaceExisting && groups[g3].name === mainName) continue;
+    if (groups[g3].name === 'GLOBAL') continue;
     kept.push(groups[g3]);
   }
 
@@ -300,6 +309,7 @@ function main(config) {
   if (otherGroup) built.push(otherGroup);
   if (allGroup) built.push(allGroup);
   for (var b3 = 0; b3 < regionSubs.length; b3++) built.push(regionSubs[b3]);
+  built.push(globalGroup);
 
   config['proxy-groups'] = built.concat(kept);
 
