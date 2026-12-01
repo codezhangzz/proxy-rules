@@ -1,9 +1,10 @@
-// FlClash 扩展脚本（备选版 v2）：按国家/地区分组，组内提供「自动」和「优先」两种模式
+// FlClash 扩展脚本（备选版 v2）：按国家/地区分组，并列提供「自动」和「优先」两个可见分组
 //
 // 与 flclash-country-groups.js 的区别：
-//   每个国家组里除了「♻️ XX自动」(url-test，选延迟最低)，还多了一个
-//   「📌 XX优先」(fallback)：按 PREFERRED 里的节点顺序优先使用，
-//   首选节点挂了才换同国下一个，恢复后自动切回；不会因为别的节点更快就跳。
+//   每个国家/地区直接生成两个并列可见分组，由主入口组和 GLOBAL 选择走哪一个：
+//   * 「🇭🇰 香港·自动」（url-test）：自动选择延迟最低的节点。
+//   * 「🇭🇰 香港·优先」（fallback）：按 PREFERRED 顺序优先使用，
+//     支持在界面临时点选指定节点，首选节点挂了才按顺序兜底，恢复后自动切回。
 //
 // 用法：
 //   配置 → 点开要用的订阅 → 编辑 → 扩展模式选「脚本模式」
@@ -45,9 +46,9 @@ function main(config) {
   var regions = [
     { name: '🇭🇰 香港', pattern: '🇭🇰|香港|hong\\s?kong|\\bhk\\b|\\bhkg\\b' },
     { name: '🇹🇼 台湾', pattern: '🇹🇼|台湾|台灣|taiwan|\\btw\\b|\\btwn\\b' },
-    { name: '🇰🇷 韩国', pattern: '🇰🇷|韩国|韓國|韩|korea|\\bkr\\b|\\bkor\\b|首尔|首爾' },
-    { name: '🇺🇸 美国', pattern: '🇺🇸|美国|美國|united\\s?states|\\bus\\b|\\busa\\b|洛杉矶|洛杉磯|圣何塞|聖何塞|西雅图|西雅圖|纽约|紐約|芝加哥|达拉斯|凤凰城|鳳凰城|盐湖城|鹽湖城|硅谷|矽谷' },
     { name: '🇯🇵 日本', pattern: '🇯🇵|日本|japan|\\bjp\\b|\\bjpn\\b|东京|東京|大阪|埼玉|樱花|櫻花|软银|軟銀' },
+    { name: '🇺🇸 美国', pattern: '🇺🇸|美国|美國|united\\s?states|\\bus\\b|\\busa\\b|洛杉矶|洛杉磯|圣何塞|聖何塞|西雅图|西雅圖|纽约|紐約|芝加哥|达拉斯|凤凰城|鳳凰城|盐湖城|鹽湖城|硅谷|矽谷' },
+    { name: '🇰🇷 韩国', pattern: '🇰🇷|韩国|韓國|韩|korea|\\bkr\\b|\\bkor\\b|首尔|首爾' },
     { name: '🇸🇬 新加坡', pattern: '🇸🇬|新加坡|singapore|\\bsg\\b|\\bsgp\\b|狮城|獅城' },
     { name: '🇲🇴 澳门', pattern: '🇲🇴|澳门|澳門|macau|macao|\\bmo\\b' },
     { name: '🇹🇭 泰国', pattern: '🇹🇭|泰国|泰國|thailand|\\bth\\b|曼谷' },
@@ -104,23 +105,23 @@ function main(config) {
     // 'DOMAIN-SUFFIX,example.org,香港HKT|动态家宽1',
 
     // —— 走指定代理组：组名要和实际建出来的一致 ——
-    // 'DOMAIN-SUFFIX,openai.com,🇺🇸 美国',     // 脚本按国家建的组
-    // 'DOMAIN-SUFFIX,netflix.com,📌 美国优先',   // 该国家的「优先」组
+    // 'DOMAIN-SUFFIX,openai.com,🇺🇸 美国·自动',   // 脚本按国家建的「自动」组
+    // 'DOMAIN-SUFFIX,netflix.com,🇺🇸 美国·优先',  // 该国家的「优先」组
     // 'DOMAIN-SUFFIX,github.com,♻️ 自动选择',    // 订阅自带「自动选择」时组名可能不同
   ];
 
   // 2) 引用地区组的规则：组名从 regions 表按序号取，不用手写，改名自动跟随。
   //    regions[1] = 表格第 2 项（截图里圈中的那个组）；往它前面插新地区时索引要跟着改。
   //    该地区没有节点时整组规则跳过，免得引用不存在的组导致配置校验失败。
-  var myGroup = regions[1].name;
-  // 该分类下的「自动」组（url-test，选延迟最低）：组名同样由 myGroup 派生，不用手写。
-  // var myAutoGroup = '♻️ ' + myGroup.replace(/^\S+\s*/, '') + '自动';
+  var myGroup = regions[1].name + '·自动';
+  // myGroup 本身就是该地区的自动组（url-test）；若想引用该地区的「优先」组（fallback），可派生：
+  // var myFallbackGroup = regions[1].name + '·优先';
   var myGroupRules = buckets[1].length > 0
     ? [
         // 'DOMAIN-SUFFIX,google.com,' + myGroup,
         // 'DOMAIN-SUFFIX,google.com.hk,' + myGroup,
-        // 想走类别下的「自动选择」时，把目标换成 myAutoGroup，例如：
-        // 'DOMAIN-SUFFIX,example.net,' + myAutoGroup
+        // 想走该地区的「优先」组时，把目标换成 myFallbackGroup，例如：
+        // 'DOMAIN-SUFFIX,example.net,' + myFallbackGroup
       ]
     : [];
 
@@ -134,10 +135,9 @@ function main(config) {
 
   var AUTO = '♻️ 自动选择';
   var ALL = '🌐 全部节点';
-  var OTHER = '🏳️ 其他地区';
 
-  var buildAuto = function (name, members, hidden) {
-    var group = {
+  var buildAuto = function (name, members) {
+    return {
       name: name,
       type: 'url-test',
       proxies: members,
@@ -146,8 +146,6 @@ function main(config) {
       tolerance: 50,
       lazy: true
     };
-    if (hidden) group.hidden = true;
-    return group;
   };
 
   var buildFallback = function (name, members) {
@@ -157,8 +155,7 @@ function main(config) {
       proxies: members,
       url: TEST_URL,
       interval: INTERVAL,
-      lazy: true,
-      hidden: true
+      lazy: true
     };
   };
 
@@ -198,52 +195,39 @@ function main(config) {
     }
   }
 
-  // 每个国家：select 组里依次是「自动」「优先」，后面是该国全部单节点
+  // 每个国家：并列生成两个可见分组——「地区·自动」（url-test 自动）和「地区·优先」（fallback 优先）
   var regionGroups = [];
-  var regionSubs = [];
   var regionNames = [];
   for (var rg = 0; rg < regions.length; rg++) {
     if (buckets[rg].length === 0) continue;
-    regionNames.push(regions[rg].name);
-    if (existing[regions[rg].name]) continue;
-    var shortName = regions[rg].name.replace(/^\S+\s*/, '');
-    var subAuto = '♻️ ' + shortName + '自动';
-    var subFallback = '📌 ' + shortName + '优先';
-    if (!existing[subAuto]) {
-      regionSubs.push(buildAuto(subAuto, buckets[rg], true));
-      existing[subAuto] = true;
+    var regionName = regions[rg].name;
+    var shortName = regionName.replace(/^\S+\s*/, '');
+    var autoRegionName = regionName + '·自动';
+    var fallbackName = regionName + '·优先';
+    regionNames.push(autoRegionName);
+    regionNames.push(fallbackName);
+    if (!existing[autoRegionName]) {
+      regionGroups.push(buildAuto(autoRegionName, buckets[rg]));
+      existing[autoRegionName] = true;
     }
-    if (!existing[subFallback]) {
-      regionSubs.push(buildFallback(subFallback, fallbackOrder(shortName, buckets[rg])));
-      existing[subFallback] = true;
+    if (!existing[fallbackName]) {
+      regionGroups.push(buildFallback(fallbackName, fallbackOrder(shortName, buckets[rg])));
+      existing[fallbackName] = true;
     }
-    regionGroups.push({
-      name: regions[rg].name,
-      type: 'select',
-      proxies: [subAuto, subFallback].concat(buckets[rg])
-    });
-    existing[regions[rg].name] = true;
   }
 
-  var otherGroup = null;
-  if (others.length > 0 && !existing[OTHER]) {
-    var otherShort = '其他地区';
-    var otherAuto = '♻️ ' + otherShort + '自动';
-    var otherFallback = '📌 ' + otherShort + '优先';
+  var otherGroups = [];
+  var otherAuto = '🏳️ 其他地区·自动';
+  var otherFallback = '🏳️ 其他地区·优先';
+  if (others.length > 0) {
     if (!existing[otherAuto]) {
-      regionSubs.push(buildAuto(otherAuto, others, true));
+      otherGroups.push(buildAuto(otherAuto, others));
       existing[otherAuto] = true;
     }
     if (!existing[otherFallback]) {
-      regionSubs.push(buildFallback(otherFallback, fallbackOrder(otherShort, others)));
+      otherGroups.push(buildFallback(otherFallback, fallbackOrder('其他地区', others)));
       existing[otherFallback] = true;
     }
-    otherGroup = {
-      name: OTHER,
-      type: 'select',
-      proxies: [otherAuto, otherFallback].concat(others)
-    };
-    existing[OTHER] = true;
   }
 
   var allGroup = null;
@@ -281,7 +265,10 @@ function main(config) {
 
   var mainMembers = [autoName];
   for (var rn = 0; rn < regionNames.length; rn++) mainMembers.push(regionNames[rn]);
-  if (others.length > 0) mainMembers.push(OTHER);
+  if (others.length > 0) {
+    mainMembers.push(otherAuto);
+    mainMembers.push(otherFallback);
+  }
   mainMembers.push(ALL);
   mainMembers.push('DIRECT');
 
@@ -308,9 +295,8 @@ function main(config) {
   var built = [globalGroup, mainGroup];
   if (autoGroup) built.push(autoGroup);
   for (var b2 = 0; b2 < regionGroups.length; b2++) built.push(regionGroups[b2]);
-  if (otherGroup) built.push(otherGroup);
+  for (var og = 0; og < otherGroups.length; og++) built.push(otherGroups[og]);
   if (allGroup) built.push(allGroup);
-  for (var b3 = 0; b3 < regionSubs.length; b3++) built.push(regionSubs[b3]);
 
   config['proxy-groups'] = built.concat(kept);
 
