@@ -289,10 +289,12 @@ function main(config) {
 
   // 自定义 GLOBAL 组：覆盖 Mihomo/Clash 内核默认平铺全部节点的行为，
   // 全局模式下也复用脚本建好的分组（默认指向主入口）。
+  // 设 hidden: true 使规则模式下自动隐藏，全局模式下仍显示在首位。
   var globalGroup = {
     name: 'GLOBAL',
     type: 'select',
-    proxies: [mainName].concat(mainMembers)
+    proxies: [mainName].concat(mainMembers),
+    hidden: true
   };
 
   // 订阅原有分组（自动选择、故障转移等）原样保留，统一排到最后
@@ -303,13 +305,12 @@ function main(config) {
     kept.push(groups[g3]);
   }
 
-  var built = [mainGroup];
+  var built = [globalGroup, mainGroup];
   if (autoGroup) built.push(autoGroup);
   for (var b2 = 0; b2 < regionGroups.length; b2++) built.push(regionGroups[b2]);
   if (otherGroup) built.push(otherGroup);
   if (allGroup) built.push(allGroup);
   for (var b3 = 0; b3 < regionSubs.length; b3++) built.push(regionSubs[b3]);
-  built.push(globalGroup);
 
   config['proxy-groups'] = built.concat(kept);
 
