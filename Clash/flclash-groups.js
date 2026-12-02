@@ -96,12 +96,16 @@ function main(config) {
   var MY_RULES = [
     // —— 当前在用的 ——
     'DOMAIN-SUFFIX,cn.bing.com,DIRECT',
+    // 微信及全部微信小程序直连（覆盖安卓主身/分身及电脑端小程序，避免冷门 .com 小程序走代理超时）
+    'PROCESS-NAME,com.tencent.mm,DIRECT',
+    'PROCESS-NAME,WeChatAppEx.exe,DIRECT',
 
     // —— 直连 ——
     // 'DOMAIN-SUFFIX,example.com,DIRECT',
     // 'DOMAIN,foo.example.net,DIRECT',
     // 'DOMAIN-KEYWORD,ads,DIRECT',
     // 'IP-CIDR,192.168.50.0/24,DIRECT,no-resolve',
+    // 'PROCESS-NAME,com.ss.android.ugc.aweme,DIRECT', // 需要时可按包名放行其他国产 App
 
     // —— 走指定节点：写节点全名，机场改名后就失效，慎用 ——
     // 'DOMAIN-SUFFIX,example.org,香港HKT|动态家宽1',
@@ -228,7 +232,7 @@ function main(config) {
     rewrittenProfileRules.push(rule);
   }
 
-  // 合并顺序：MY_RULES → 地区组规则 →（防泄露国内直连 DNS 放行）→ 重定向后的订阅原规则
+  // 合并顺序：MY_RULES → 地区组规则 →（防泄露国内直连 DNS 放行）→ 重定向后的订阅原规则 → GEOSITE,cn 兜底 → MATCH
   var antiLeakDnsRules = ANTI_LEAK
     ? [
         'IP-CIDR,223.5.5.5/32,DIRECT,no-resolve',
@@ -246,6 +250,19 @@ function main(config) {
       }
     }
     if (!replaced) rules.push('MATCH,' + mainName);
+  }
+  // 补上 GEOSITE,cn,DIRECT（插在 GEOIP,CN / MATCH 之前，避免订阅国内规则残缺导致常见国内域名走代理）
+  var hasGeositeCn = false;
+  var cnInsertIdx = rules.length;
+  for (var gi = 0; gi < rules.length; gi++) {
+    if (typeof rules[gi] !== 'string') continue;
+    if (/^\s*GEOSITE\s*,\s*cn\s*,/i.test(rules[gi])) { hasGeositeCn = true; break; }
+    if (cnInsertIdx === rules.length && (/^\s*GEOIP\s*,\s*cn\s*,/i.test(rules[gi]) || /^\s*MATCH\s*,/i.test(rules[gi]))) {
+      cnInsertIdx = gi;
+    }
+  }
+  if (!hasGeositeCn) {
+    rules.splice(cnInsertIdx, 0, 'GEOSITE,cn,DIRECT');
   }
   config.rules = rules;
 
