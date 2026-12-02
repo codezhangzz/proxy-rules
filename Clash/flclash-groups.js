@@ -13,7 +13,7 @@
 //     - 全局模式「GLOBAL」设为 hidden: true（规则模式下不显示 Tab），默认指向主入口跟着规则走。
 //   * 防真实 IP 泄露（ANTI_LEAK = true 时生效，需关闭 FlClash 客户端「覆写 DNS」避免被覆盖）：
 //     - 关闭 IPv6（ipv6: false + dns.ipv6: false），避免本地原生 IPv6 直连泄露。
-//     - DNS 使用 fake-ip + respect-rules + DoH 远端解析，节点域名和直连域名走国内 DoH。
+//     - DNS 使用 fake-ip + respect-rules + DoH 远端解析，国内/私有/直连/节点域名走国内 UDP DNS（223.5.5.5 / 119.29.29.29）。
 //     - 开启 HTTP/TLS 域名嗅探，并为订阅中的 IP-CIDR/IP-CIDR6 规则自动补全 no-resolve（不动 GEOIP 和 QUIC）。
 //   * 不写死节点名，按名称里的国旗 emoji、中英文国家名、ISO 代码归类；公告/流量节点自动过滤。
 //   * 自定义规则集中在「自定义配置区」，排在订阅规则前面。
@@ -228,8 +228,14 @@ function main(config) {
     rewrittenProfileRules.push(rule);
   }
 
-  // 合并顺序：MY_RULES → 地区组规则 → 重定向后的订阅原规则
-  var rules = MY_RULES.concat(myGroupRules, rewrittenProfileRules);
+  // 合并顺序：MY_RULES → 地区组规则 →（防泄露国内直连 DNS 放行）→ 重定向后的订阅原规则
+  var antiLeakDnsRules = ANTI_LEAK
+    ? [
+        'IP-CIDR,223.5.5.5/32,DIRECT,no-resolve',
+        'IP-CIDR,119.29.29.29/32,DIRECT,no-resolve'
+      ]
+    : [];
+  var rules = MY_RULES.concat(myGroupRules, antiLeakDnsRules, rewrittenProfileRules);
   if (!hadMainGroup) {
     var replaced = false;
     for (var mi = rules.length - 1; mi >= 0; mi--) {
@@ -319,13 +325,10 @@ function main(config) {
 
     // 2) 防 DNS 泄露 + 国内直连加速：
     //    - 国外/默认域名走 fake-ip + 海外 DoH（遵守规则走代理，防 DNS 泄露）
-    //    - 国内/私有域名通过 fake-ip-filter 返回真实国内 IP，并用 nameserver-policy 直连国内 DoH，
-    //      避免国内 App 走海外 DNS 或卡在 198.18.x.x 假 IP。
+    //    - 国内/私有/直连/节点解析全部用纯 UDP 国内 DNS（223.5.5.5 / 119.29.29.29），
+    //      毫秒级响应，避免手机移动网络下国内 DoH TLS 握手卡死导致 DIRECT 连接 0B/s 超时。
     var dnsListen = (config.dns && config.dns.listen) || '0.0.0.0:1053';
-    var cnDnsDirect = [
-      'https://223.5.5.5/dns-query#DIRECT',
-      'https://120.53.53.53/dns-query#DIRECT'
-    ];
+    var cnDns = ['223.5.5.5', '119.29.29.29'];
     config.dns = {
       enable: true,
       listen: dnsListen,
@@ -345,31 +348,25 @@ function main(config) {
         'localhost.ptlogin2.qq.com'
       ],
       'respect-rules': true,
-      'default-nameserver': ['223.5.5.5', '119.29.29.29'],
-      'proxy-server-nameserver': [
-        'https://223.5.5.5/dns-query',
-        'https://120.53.53.53/dns-query'
-      ],
-      'direct-nameserver': [
-        'https://223.5.5.5/dns-query',
-        'https://120.53.53.53/dns-query'
-      ],
+      'default-nameserver': cnDns,
+      'proxy-server-nameserver': cnDns,
+      'direct-nameserver': cnDns,
       nameserver: [
         'https://1.1.1.1/dns-query',
         'https://8.8.8.8/dns-query'
       ],
       'nameserver-policy': {
-        'geosite:cn,private': cnDnsDirect
+        'geosite:cn,private': cnDns
       }
     };
 
-    // 3) 开启 HTTP / TLS 域名嗅探，还原纯 IP 连接的真实域名以准确命中分流规则（不动 QUIC）
+    // 3) 开启 HTTP / TLS 域名嗅探用于规则分流，但不覆盖直连真实目标 IP（避免触发多余二次解析，不动 QUIC）
     config.sniffer = {
       enable: true,
       'parse-pure-ip': true,
-      'override-destination': true,
+      'override-destination': false,
       sniff: {
-        HTTP: { ports: [80, '8080-8880'], 'override-destination': true },
+        HTTP: { ports: [80, '8080-8880'] },
         TLS: { ports: [443, 8443] }
       },
       'skip-domain': ['Mijia Cloud', '+.push.apple.com']
