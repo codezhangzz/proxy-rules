@@ -317,8 +317,15 @@ function main(config) {
       config.tun.ipv6 = false;
     }
 
-    // 2) 防 DNS 泄露：fake-ip + respect-rules，国外/默认 DoH 走代理，节点和直连走国内 DoH
+    // 2) 防 DNS 泄露 + 国内直连加速：
+    //    - 国外/默认域名走 fake-ip + 海外 DoH（遵守规则走代理，防 DNS 泄露）
+    //    - 国内/私有域名通过 fake-ip-filter 返回真实国内 IP，并用 nameserver-policy 直连国内 DoH，
+    //      避免国内 App 走海外 DNS 或卡在 198.18.x.x 假 IP。
     var dnsListen = (config.dns && config.dns.listen) || '0.0.0.0:1053';
+    var cnDnsDirect = [
+      'https://223.5.5.5/dns-query#DIRECT',
+      'https://120.53.53.53/dns-query#DIRECT'
+    ];
     config.dns = {
       enable: true,
       listen: dnsListen,
@@ -328,6 +335,8 @@ function main(config) {
       'fake-ip-filter': [
         '*.lan',
         '*.local',
+        'geosite:private',
+        'geosite:cn',
         '+.msftconnecttest.com',
         '+.msftncsi.com',
         'time.*.com',
@@ -348,7 +357,10 @@ function main(config) {
       nameserver: [
         'https://1.1.1.1/dns-query',
         'https://8.8.8.8/dns-query'
-      ]
+      ],
+      'nameserver-policy': {
+        'geosite:cn,private': cnDnsDirect
+      }
     };
 
     // 3) 开启 HTTP / TLS 域名嗅探，还原纯 IP 连接的真实域名以准确命中分流规则（不动 QUIC）
