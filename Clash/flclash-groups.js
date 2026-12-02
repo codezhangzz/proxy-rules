@@ -11,6 +11,10 @@
 //       直连/拦截规则原样保留），规则模式与全局模式都不会再冒出机场原有杂组。
 //     - 顶部 Tab 顺序：主入口 → 各国家/地区 Tab →（「🏳️ 其他地区」如有）→「🌐 全部节点」（单节点总表）。
 //     - 全局模式「GLOBAL」设为 hidden: true（规则模式下不显示 Tab），默认指向主入口跟着规则走。
+//   * 防真实 IP 泄露（ANTI_LEAK = true 时生效，需关闭 FlClash 客户端「覆写 DNS」避免被覆盖）：
+//     - 关闭 IPv6（ipv6: false + dns.ipv6: false），避免本地原生 IPv6 直连泄露。
+//     - DNS 使用 fake-ip + respect-rules + DoH 远端解析，节点域名和直连域名走国内 DoH。
+//     - 开启 HTTP/TLS 域名嗅探，并为订阅中的 IP-CIDR/IP-CIDR6 规则自动补全 no-resolve（不动 GEOIP 和 QUIC）。
 //   * 不写死节点名，按名称里的国旗 emoji、中英文国家名、ISO 代码归类；公告/流量节点自动过滤。
 //   * 自定义规则集中在「自定义配置区」，排在订阅规则前面。
 //
@@ -22,6 +26,7 @@ function main(config) {
   var TEST_URL = 'https://www.gstatic.com/generate_204';
   var INTERVAL = 180;          // url-test 自动测速间隔（秒）
   var FALLBACK_INTERVAL = 60;  // fallback 防断健康检查间隔（秒，lazy: true 仅在使用时探测）
+  var ANTI_LEAK = true;        // 防泄露开关：关 IPv6 + 防 DNS 泄露 + 域名嗅探 + IP-CIDR 补 no-resolve
 
   // 机场塞在节点列表里的公告/流量信息节点，不参与分组
   var SKIP = /剩余流量|套餐|到期|重置|订阅|超时请|官网|客服/;
@@ -194,6 +199,7 @@ function main(config) {
 
   // 将订阅原规则中指向「订阅自带分组」的目标统一重定向到主入口，
   // DIRECT / REJECT 与节点全名保持不变，从而安全删除所有冗余原分组。
+  // 开启 ANTI_LEAK 时，顺便给 IP-CIDR / IP-CIDR6 规则补上 no-resolve 避免触发本地 DNS 解析（不动 GEOIP）。
   var rewrittenProfileRules = [];
   for (var rw = 0; rw < profileRules.length; rw++) {
     var rule = profileRules[rw];
@@ -203,13 +209,21 @@ function main(config) {
     }
     var rParts = rule.split(',');
     if (rParts.length >= 2) {
+      var ruleType = rParts[0].replace(/^\s+|\s+$/g, '').toUpperCase();
       var last = rParts[rParts.length - 1].replace(/^\s+|\s+$/g, '').toLowerCase();
-      var tIdx = (last === 'no-resolve' && rParts.length >= 3) ? rParts.length - 2 : rParts.length - 1;
+      var hasNoResolve = last === 'no-resolve' && rParts.length >= 3;
+      var tIdx = hasNoResolve ? rParts.length - 2 : rParts.length - 1;
       var target = rParts[tIdx].replace(/^\s+|\s+$/g, '');
+      var changed = false;
       if (oldGroupNames[target]) {
         rParts[tIdx] = mainName;
-        rule = rParts.join(',');
+        changed = true;
       }
+      if (ANTI_LEAK && !hasNoResolve && (ruleType === 'IP-CIDR' || ruleType === 'IP-CIDR6')) {
+        rParts.push('no-resolve');
+        changed = true;
+      }
+      if (changed) rule = rParts.join(',');
     }
     rewrittenProfileRules.push(rule);
   }
@@ -295,6 +309,60 @@ function main(config) {
   for (var b3 = 0; b3 < regionSubs.length; b3++) built.push(regionSubs[b3]);
 
   config['proxy-groups'] = built;
+
+  if (ANTI_LEAK) {
+    // 1) 关闭 IPv6，防止本地宽带/流量原生 IPv6 绕过代理直连泄露
+    config.ipv6 = false;
+    if (config.tun && typeof config.tun === 'object') {
+      config.tun.ipv6 = false;
+    }
+
+    // 2) 防 DNS 泄露：fake-ip + respect-rules，国外/默认 DoH 走代理，节点和直连走国内 DoH
+    var dnsListen = (config.dns && config.dns.listen) || '0.0.0.0:1053';
+    config.dns = {
+      enable: true,
+      listen: dnsListen,
+      ipv6: false,
+      'enhanced-mode': 'fake-ip',
+      'fake-ip-range': '198.18.0.1/16',
+      'fake-ip-filter': [
+        '*.lan',
+        '*.local',
+        '+.msftconnecttest.com',
+        '+.msftncsi.com',
+        'time.*.com',
+        'ntp.*.com',
+        '+.ntp.org.cn',
+        'localhost.ptlogin2.qq.com'
+      ],
+      'respect-rules': true,
+      'default-nameserver': ['223.5.5.5', '119.29.29.29'],
+      'proxy-server-nameserver': [
+        'https://223.5.5.5/dns-query',
+        'https://120.53.53.53/dns-query'
+      ],
+      'direct-nameserver': [
+        'https://223.5.5.5/dns-query',
+        'https://120.53.53.53/dns-query'
+      ],
+      nameserver: [
+        'https://1.1.1.1/dns-query',
+        'https://8.8.8.8/dns-query'
+      ]
+    };
+
+    // 3) 开启 HTTP / TLS 域名嗅探，还原纯 IP 连接的真实域名以准确命中分流规则（不动 QUIC）
+    config.sniffer = {
+      enable: true,
+      'parse-pure-ip': true,
+      'override-destination': true,
+      sniff: {
+        HTTP: { ports: [80, '8080-8880'], 'override-destination': true },
+        TLS: { ports: [443, 8443] }
+      },
+      'skip-domain': ['Mijia Cloud', '+.push.apple.com']
+    };
+  }
 
   return config;
 }
