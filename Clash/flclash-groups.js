@@ -1,10 +1,10 @@
-// FlClash 扩展脚本：按国家/地区精简分组 + 对称命名 + 单 Tab 兼具「自动选优」与「手动指定防断」
+// FlClash 扩展脚本：按国家/地区精简分组 + 对称命名 + 单 Tab 兼具「自动选优」与「手选主备」
 //
 // 核心行为：
 //   * 命名对称（以美国为例）：
 //     - 「🇺🇸 美国」（select，可见 Tab）：内含「🇺🇸 美国·自动」和美国全部单节点。
 //     - 「🇺🇸 美国·自动」（url-test，hidden: true）：按延迟自动选美国内最快节点。
-//     - 「🇺🇸 美国·防断」（fallback，hidden: true）：主入口和规则引用它；平时死锁你在「🇺🇸 美国」Tab
+//     - 「🇺🇸 美国·主备」（fallback，hidden: true）：主入口和规则引用它；平时死锁你在「🇺🇸 美国」Tab
 //       选的节点不随延迟乱跳，只有该节点测活挂掉时自动切到「🇺🇸 美国·自动」兜底，恢复后自动切回。
 //   * Tab 数量压到最少：
 //     - 彻底移除订阅自带的多余分组（原规则里指向它们的条目自动重定向到主入口，规则照常生效、
@@ -25,7 +25,7 @@
 function main(config) {
   var TEST_URL = 'https://www.gstatic.com/generate_204';
   var INTERVAL = 180;          // url-test 自动测速间隔（秒）
-  var FALLBACK_INTERVAL = 60;  // fallback 防断健康检查间隔（秒，lazy: true 仅在使用时探测）
+  var FALLBACK_INTERVAL = 60;  // fallback 主备健康检查间隔（秒，lazy: true 仅在使用时探测）
   var ANTI_LEAK = true;        // 防泄露开关：关 IPv6 + 防 DNS 泄露 + 域名嗅探 + IP-CIDR 补 no-resolve
 
   // 机场塞在节点列表里的公告/流量信息节点，不参与分组
@@ -110,16 +110,16 @@ function main(config) {
     // —— 走指定节点：写节点全名，机场改名后就失效，慎用 ——
     // 'DOMAIN-SUFFIX,example.org,香港HKT|动态家宽1',
 
-    // —— 走指定代理组：「·防断」会优先走对应 Tab 里选的节点，挂了自动兜底 ——
-    // 'DOMAIN-SUFFIX,openai.com,🇺🇸 美国·防断',
-    // 'DOMAIN-SUFFIX,netflix.com,🇸🇬 新加坡·防断',
+    // —— 走指定代理组：「·主备」会优先走对应 Tab 里选的节点，挂了自动兜底 ——
+    // 'DOMAIN-SUFFIX,openai.com,🇺🇸 美国·主备',
+    // 'DOMAIN-SUFFIX,netflix.com,🇸🇬 新加坡·主备',
     // 'DOMAIN-SUFFIX,github.com,🌐 自动选择',
   ];
 
   // 2) 引用地区组的规则：组名从 regions 表按序号取，不用手写，改名自动跟随。
   //    regions[1] = 表格第 2 项（台湾）；往它前面插新地区时索引要跟着改。
   //    该地区没有节点时整组规则跳过，免得引用不存在的组导致配置校验失败。
-  var myGroup = regions[1].name + '·防断';
+  var myGroup = regions[1].name + '·主备';
   // 该分类下的「自动」组（url-test，选延迟最低）：组名同样由 regions 派生，不用手写。
   // var myAutoGroup = regions[1].name + '·自动';
   var myGroupRules = buckets[1].length > 0
@@ -167,11 +167,11 @@ function main(config) {
   reserved[ALL] = true;
   reserved[OTHER] = true;
   reserved[OTHER + '·自动'] = true;
-  reserved[OTHER + '·防断'] = true;
+  reserved[OTHER + '·主备'] = true;
   for (var rs = 0; rs < regions.length; rs++) {
     reserved[regions[rs].name] = true;
     reserved[regions[rs].name + '·自动'] = true;
-    reserved[regions[rs].name + '·防断'] = true;
+    reserved[regions[rs].name + '·主备'] = true;
   }
 
   // 找出订阅规则里命中次数最多的 select 组作为主入口名（如 订阅名·Link / 主代理）
@@ -269,7 +269,7 @@ function main(config) {
   // 每个国家：
   //   * 可见 Tab：「🇺🇸 美国」（select，含「🇺🇸 美国·自动」+ 该国全部单节点）
   //   * 隐藏自动：「🇺🇸 美国·自动」（url-test）
-  //   * 隐藏防断：「🇺🇸 美国·防断」（fallback，主入口引用：平时锁死手选，挂了兜底到自动）
+  //   * 隐藏主备：「🇺🇸 美国·主备」（fallback，主入口引用：平时锁死手选，挂了兜底到自动）
   var regionGroups = [];
   var regionSubs = [];
   var regionEntries = [];
@@ -277,7 +277,7 @@ function main(config) {
     if (buckets[rg].length === 0) continue;
     var regionName = regions[rg].name;
     var subAuto = regionName + '·自动';
-    var subFallback = regionName + '·防断';
+    var subFallback = regionName + '·主备';
     regionGroups.push({
       name: regionName,
       type: 'select',
@@ -292,7 +292,7 @@ function main(config) {
   var otherEntry = null;
   if (others.length > 0) {
     var otherAuto = OTHER + '·自动';
-    var otherFallback = OTHER + '·防断';
+    var otherFallback = OTHER + '·主备';
     otherGroup = {
       name: OTHER,
       type: 'select',
@@ -315,7 +315,7 @@ function main(config) {
   var mainGroup = { name: mainName, type: 'select', proxies: mainMembers };
 
   // 自定义 GLOBAL 组：hidden: true 避免在规则模式下多出 GLOBAL Tab；
-  // 全局模式下默认指向主入口（跟着规则模式走），并可直接切到各地区防断组。
+  // 全局模式下默认指向主入口（跟着规则模式走），并可直接切到各地区主备组。
   var globalGroup = {
     name: 'GLOBAL',
     type: 'select',
