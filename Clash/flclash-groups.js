@@ -48,9 +48,9 @@ function main(config) {
   var regions = [
     { name: '🇭🇰 香港', pattern: '🇭🇰|香港|hong\\s?kong|\\bhk\\b|\\bhkg\\b' },
     { name: '🇹🇼 台湾', pattern: '🇹🇼|台湾|台灣|taiwan|\\btw\\b|\\btwn\\b' },
-    { name: '🇰🇷 韩国', pattern: '🇰🇷|韩国|韓國|韩|korea|\\bkr\\b|\\bkor\\b|首尔|首爾' },
-    { name: '🇺🇸 美国', pattern: '🇺🇸|美国|美國|united\\s?states|\\bus\\b|\\busa\\b|洛杉矶|洛杉磯|圣何塞|聖何塞|西雅图|西雅圖|纽约|紐約|芝加哥|达拉斯|凤凰城|鳳凰城|盐湖城|鹽湖城|硅谷|矽谷' },
     { name: '🇯🇵 日本', pattern: '🇯🇵|日本|japan|\\bjp\\b|\\bjpn\\b|东京|東京|大阪|埼玉|樱花|櫻花|软银|軟銀' },
+    { name: '🇺🇸 美国', pattern: '🇺🇸|美国|美國|united\\s?states|\\bus\\b|\\busa\\b|洛杉矶|洛杉磯|圣何塞|聖何塞|西雅图|西雅圖|纽约|紐約|芝加哥|达拉斯|凤凰城|鳳凰城|盐湖城|鹽湖城|硅谷|矽谷' },
+    { name: '🇰🇷 韩国', pattern: '🇰🇷|韩国|韓國|韩|korea|\\bkr\\b|\\bkor\\b|首尔|首爾' },
     { name: '🇸🇬 新加坡', pattern: '🇸🇬|新加坡|singapore|\\bsg\\b|\\bsgp\\b|狮城|獅城' },
     { name: '🇲🇴 澳门', pattern: '🇲🇴|澳门|澳門|macau|macao|\\bmo\\b' },
     { name: '🇹🇭 泰国', pattern: '🇹🇭|泰国|泰國|thailand|\\bth\\b|曼谷' },
