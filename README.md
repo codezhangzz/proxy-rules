@@ -1,6 +1,6 @@
 # FlClash 国家/地区分组脚本
 
-`Clash/flclash-country-groups.js` 是 FlClash 的配置扩展脚本。它读取订阅解析后的 Clash 配置，按节点名称中的国家/地区信息重新组织代理组，并在订阅规则之前插入自定义分流规则。
+`Clash/flclash-groups.js` 是 FlClash 的配置扩展脚本。它读取订阅解析后的 Clash 配置，按节点名称中的国家/地区信息重新组织代理组，并在订阅规则之前插入自定义分流规则。
 
 ## 功能
 
@@ -18,7 +18,7 @@
 
 1. 打开 FlClash：`配置` → 选择要使用的订阅 → `编辑`。
 2. 将 `扩展模式` 设为 `脚本模式`。
-3. 粘贴 `Clash/flclash-country-groups.js` 的全部内容并保存。
+3. 粘贴 `Clash/flclash-groups.js` 的全部内容并保存。
 4. 应用配置，在 `代理` 页面选择入口组和具体地区。
 
 脚本通过 `main(config)` 接收配置并返回修改后的配置，FlClash 会在解析订阅后调用它。
