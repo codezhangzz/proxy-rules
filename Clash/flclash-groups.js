@@ -12,7 +12,7 @@
 //     - 顶部 Tab 顺序：主入口 → 各国家/地区 Tab →（「🏳️ 其他地区」如有）→「🌐 全部节点」（单节点总表）。
 //     - 全局模式「GLOBAL」设为 hidden: true（规则模式下不显示 Tab），默认指向主入口跟着规则走。
 //   * 防真实 IP 泄露（ANTI_LEAK = true 时生效，需关闭 FlClash 客户端「覆写 DNS」避免被覆盖）：
-//     - 关闭 IPv6（ipv6: false + dns.ipv6: false），避免本地原生 IPv6 直连泄露。
+//     - IPv6 自动跟随 FlClash / 订阅开关（不强行覆写 config.ipv6，dns.ipv6 同步跟随，未开启时默认 false）。
 //     - DNS 使用 fake-ip + respect-rules + DoH 远端解析，国内/私有/直连/节点域名走国内 UDP DNS（223.5.5.5 / 119.29.29.29）。
 //     - 开启 HTTP/TLS 域名嗅探，并为订阅中的 IP-CIDR/IP-CIDR6 规则自动补全 no-resolve（不动 GEOIP 和 QUIC）。
 //   * 不写死节点名，按名称里的国旗 emoji、中英文国家名、ISO 代码归类；公告/流量节点自动过滤。
@@ -26,7 +26,7 @@ function main(config) {
   var TEST_URL = 'https://www.gstatic.com/generate_204';
   var INTERVAL = 180;          // url-test 自动测速间隔（秒）
   var FALLBACK_INTERVAL = 60;  // fallback 主备健康检查间隔（秒，lazy: true 仅在使用时探测）
-  var ANTI_LEAK = true;        // 防泄露开关：关 IPv6 + 防 DNS 泄露 + 域名嗅探 + IP-CIDR 补 no-resolve
+  var ANTI_LEAK = true;        // 防泄露开关：防 DNS 泄露 + 域名嗅探 + IP-CIDR 补 no-resolve（IPv6 跟随客户端开关）
 
   // 机场塞在节点列表里的公告/流量信息节点，不参与分组
   var SKIP = /剩余流量|套餐|到期|重置|订阅|超时请|官网|客服/;
@@ -334,22 +334,17 @@ function main(config) {
   config['proxy-groups'] = built;
 
   if (ANTI_LEAK) {
-    // 1) 关闭 IPv6，防止本地宽带/流量原生 IPv6 绕过代理直连泄露
-    config.ipv6 = false;
-    if (config.tun && typeof config.tun === 'object') {
-      config.tun.ipv6 = false;
-    }
-
-    // 2) 防 DNS 泄露 + 国内直连加速：
+    // 1) 防 DNS 泄露 + 国内直连加速（IPv6 不强行覆写，dns.ipv6 自动跟随 FlClash / 订阅的 config.ipv6 开关）：
     //    - 国外/默认域名走 fake-ip + 海外 DoH（遵守规则走代理，防 DNS 泄露）
     //    - 国内/私有/直连/节点解析全部用纯 UDP 国内 DNS（223.5.5.5 / 119.29.29.29），
     //      毫秒级响应，避免手机移动网络下国内 DoH TLS 握手卡死导致 DIRECT 连接 0B/s 超时。
+    var allowIpv6 = config.ipv6 === true;
     var dnsListen = (config.dns && config.dns.listen) || '0.0.0.0:1053';
     var cnDns = ['223.5.5.5', '119.29.29.29'];
     config.dns = {
       enable: true,
       listen: dnsListen,
-      ipv6: false,
+      ipv6: allowIpv6,
       'enhanced-mode': 'fake-ip',
       'fake-ip-range': '198.18.0.1/16',
       'fake-ip-filter': [
@@ -377,7 +372,7 @@ function main(config) {
       }
     };
 
-    // 3) 开启 HTTP / TLS 域名嗅探用于规则分流，但不覆盖直连真实目标 IP（避免触发多余二次解析，不动 QUIC）
+    // 2) 开启 HTTP / TLS 域名嗅探用于规则分流，但不覆盖直连真实目标 IP（避免触发多余二次解析，不动 QUIC）
     config.sniffer = {
       enable: true,
       'parse-pure-ip': true,
