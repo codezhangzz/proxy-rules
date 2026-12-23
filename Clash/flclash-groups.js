@@ -7,15 +7,15 @@
 //     - 「🇺🇸 美国·主备」（fallback，hidden: true）：主入口和规则引用它；平时死锁你在「🇺🇸 美国」Tab
 //       选的节点不随延迟乱跳，只有该节点测活挂掉时自动切到「🇺🇸 美国·自动」兜底，恢复后自动切回。
 //   * Tab 数量压到最少：
-//     - 彻底移除订阅自带的多余分组（原规则里指向它们的条目自动重定向到主入口，规则照常生效、
-//       直连/拦截规则原样保留），规则模式与全局模式都不会再冒出机场原有杂组。
+//     - 彻底移除订阅自带的多余分组（原规则里默认指向 DIRECT/REJECT 的分组保留原语义，其余重定向到主入口，
+//       listeners 里的旧分组引用同步重定向；直连/拦截规则原样保留），规则模式与全局模式都不会再冒出机场原有杂组。
 //     - 顶部 Tab 顺序：主入口 → 各国家/地区 Tab →（「🏳️ 其他地区」如有）→「🌐 全部节点」（单节点总表）。
 //     - 全局模式「GLOBAL」设为 hidden: true（规则模式下不显示 Tab），默认指向主入口跟着规则走。
 //   * 防真实 IP 泄露（ANTI_LEAK = true 时生效，需关闭 FlClash 客户端「覆写 DNS」避免被覆盖）：
 //     - IPv6 自动跟随 FlClash / 订阅开关（不强行覆写 config.ipv6，dns.ipv6 同步跟随，未开启时默认 false）。
-//     - DNS 使用 fake-ip + respect-rules + DoH 远端解析，国内/私有/直连/节点域名走国内 UDP DNS（223.5.5.5 / 119.29.29.29）。
-//     - 开启 HTTP/TLS 域名嗅探，并为订阅中的 IP-CIDR/IP-CIDR6 规则自动补全 no-resolve（不动 GEOIP 和 QUIC）。
-//   * 不写死节点名，按名称里的国旗 emoji、中英文国家名、ISO 代码归类；公告/流量节点自动过滤。
+//     - DNS 使用 fake-ip + respect-rules + DoH 远端解析（并锁定海外 DoH 走代理），私有域名走 system，国内/直连/节点域名走国内 UDP DNS（223.5.5.5 / 119.29.29.29）。
+//     - 开启 HTTP/TLS 域名嗅探，补齐私有地址直连规则，并为订阅中的 IP-CIDR/IP-CIDR6 规则自动补全 no-resolve（不动 GEOIP 和 QUIC）。
+//   * 不写死节点名，按名称里的国旗 emoji、中英文国家名、ISO 代码归类；假节点与公告/广告节点分层过滤。
 //   * 自定义规则集中在「自定义配置区」，排在订阅规则前面。
 //
 // 用法：
@@ -28,22 +28,14 @@ function main(config) {
   var FALLBACK_INTERVAL = 60;  // fallback 主备健康检查间隔（秒，lazy: true 仅在使用时探测）
   var ANTI_LEAK = true;        // 防泄露开关：防 DNS 泄露 + 域名嗅探 + IP-CIDR 补 no-resolve（IPv6 跟随客户端开关）
 
-  // 机场塞在节点列表里的公告/流量信息节点，不参与分组
-  var SKIP = /剩余流量|套餐|到期|重置|订阅|超时请|官网|客服/;
-
-  var proxies = (config && config.proxies) || [];
-  var names = [];
-  for (var i = 0; i < proxies.length; i++) {
-    var n = proxies[i] && proxies[i].name;
-    if (typeof n !== 'string' || !n) continue;
-    if (SKIP.test(n)) continue;
-    names.push(n);
-  }
-  if (names.length === 0) return config;
-
-  var groups = (config['proxy-groups'] || []).slice();
-  // 订阅原始规则另存一份，只用来识别规则指向的入口组，免得自定义规则干扰判断
-  var profileRules = (config.rules || []).slice();
+  // 公告/流量/假节点分层过滤：
+  //   - SKIP_SERVER：回环或空地址的假节点（仅用于展示流量/到期）
+  //   - SKIP_HARD：强公告关键词，无论是否命中地区字样（如 "184.81 GB" 含 GB）一律过滤
+  //   - SKIP_SOFT：弱广告关键词（官网/网址/客服/链接），仅在未命中任何国家/地区时过滤，
+  //                避免误杀带官网后缀的可用节点（如「🇭🇰香港高速1-永久官网https://...」）
+  var SKIP_SERVER = /^(127\.0\.0\.1|0\.0\.0\.0|localhost|::1)$/i;
+  var SKIP_HARD = /剩余流量|套餐|到期|过期|重置|订阅|超时请|重启网络|公告|通知|群组|频道|防失联|建议每日/;
+  var SKIP_SOFT = /官网|网址|域名|客服|https?:\/\//i;
 
   var regions = [
     { name: '🇭🇰 香港', pattern: '🇭🇰|香港|hong\\s?kong|\\bhk\\b|\\bhkg\\b' },
@@ -77,17 +69,32 @@ function main(config) {
     compiled.push(new RegExp(regions[r].pattern, 'i'));
   }
 
+  var proxies = (config && config.proxies) || [];
+  var names = [];
   var buckets = [];
   var others = [];
   for (var b = 0; b < regions.length; b++) buckets.push([]);
-  for (var k = 0; k < names.length; k++) {
+  for (var k = 0; k < proxies.length; k++) {
+    var p = proxies[k];
+    var n = p && p.name;
+    if (typeof n !== 'string' || !n) continue;
+    var srv = p && typeof p.server === 'string' ? p.server.replace(/^\s+|\s+$/g, '') : '';
+    if (srv && SKIP_SERVER.test(srv)) continue;
+    if (SKIP_HARD.test(n)) continue;
     var hit = -1;
     for (var c = 0; c < compiled.length; c++) {
-      if (compiled[c].test(names[k])) { hit = c; break; }
+      if (compiled[c].test(n)) { hit = c; break; }
     }
-    if (hit >= 0) buckets[hit].push(names[k]);
-    else others.push(names[k]);
+    if (hit < 0 && SKIP_SOFT.test(n)) continue;
+    names.push(n);
+    if (hit >= 0) buckets[hit].push(n);
+    else others.push(n);
   }
+  if (names.length === 0) return config;
+
+  var groups = (config['proxy-groups'] || []).slice();
+  // 订阅原始规则另存一份，只用来识别规则指向的入口组，免得自定义规则干扰判断
+  var profileRules = (config.rules || []).slice();
 
   // ================= 自定义配置区（以后只改这一段）=================
   // 1) 普通规则：按顺序插在订阅规则前面，所以优先命中。
@@ -174,9 +181,20 @@ function main(config) {
     reserved[regions[rs].name + '·主备'] = true;
   }
 
-  // 找出订阅规则里命中次数最多的 select 组作为主入口名（如 订阅名·Link / 主代理）
+  // 找出订阅规则里命中次数最多的非直连/拦截 select 组作为主入口名（如 订阅名·Link / 主代理）
   var oldGroupNames = {};
-  for (var g1 = 0; g1 < groups.length; g1++) oldGroupNames[groups[g1].name] = true;
+  var oldGroupSpecial = {};
+  for (var g1 = 0; g1 < groups.length; g1++) {
+    var og = groups[g1];
+    if (!og || !og.name) continue;
+    oldGroupNames[og.name] = true;
+    if (Array.isArray(og.proxies) && og.proxies.length > 0 && typeof og.proxies[0] === 'string') {
+      var firstTarget = og.proxies[0].replace(/^\s+|\s+$/g, '');
+      if (firstTarget === 'DIRECT' || firstTarget === 'REJECT' || firstTarget === 'REJECT-DROP') {
+        oldGroupSpecial[og.name] = firstTarget;
+      }
+    }
+  }
 
   var hits = {};
   for (var ri = 0; ri < profileRules.length; ri++) {
@@ -194,15 +212,15 @@ function main(config) {
   var best = 0;
   for (var g2 = 0; g2 < groups.length; g2++) {
     var g = groups[g2];
-    if (g.type !== 'select') continue;
+    if (g.type !== 'select' || oldGroupSpecial[g.name]) continue;
     var h = hits[g.name] || 0;
     if (h > best) { best = h; mainName = g.name; }
   }
   var hadMainGroup = mainName !== null;
   if (!mainName || reserved[mainName]) mainName = '🚀 节点选择';
 
-  // 将订阅原规则中指向「订阅自带分组」的目标统一重定向到主入口，
-  // DIRECT / REJECT 与节点全名保持不变，从而安全删除所有冗余原分组。
+  // 将订阅原规则中指向「订阅自带分组」的目标重定向：首项为 DIRECT/REJECT/REJECT-DROP 的组保留原语义，
+  // 其余统一指向主入口，DIRECT / REJECT 与节点全名保持不变，从而安全删除所有冗余原分组。
   // 开启 ANTI_LEAK 时，顺便给 IP-CIDR / IP-CIDR6 规则补上 no-resolve 避免触发本地 DNS 解析（不动 GEOIP）。
   var rewrittenProfileRules = [];
   for (var rw = 0; rw < profileRules.length; rw++) {
@@ -220,7 +238,7 @@ function main(config) {
       var target = rParts[tIdx].replace(/^\s+|\s+$/g, '');
       var changed = false;
       if (oldGroupNames[target]) {
-        rParts[tIdx] = mainName;
+        rParts[tIdx] = oldGroupSpecial[target] || mainName;
         changed = true;
       }
       if (ANTI_LEAK && !hasNoResolve && (ruleType === 'IP-CIDR' || ruleType === 'IP-CIDR6')) {
@@ -232,14 +250,43 @@ function main(config) {
     rewrittenProfileRules.push(rule);
   }
 
-  // 合并顺序：MY_RULES → 地区组规则 →（防泄露国内直连 DNS 放行）→ 重定向后的订阅原规则 → GEOSITE,cn 兜底 → MATCH
+  // 同步修复 config.listeners 里指向已删除旧分组的 proxy，避免内核报错
+  if (Array.isArray(config.listeners)) {
+    for (var li = 0; li < config.listeners.length; li++) {
+      var ls = config.listeners[li];
+      if (ls && typeof ls.proxy === 'string') {
+        var lp = ls.proxy.replace(/^\s+|\s+$/g, '');
+        if (oldGroupNames[lp]) {
+          ls.proxy = oldGroupSpecial[lp] || mainName;
+        }
+      }
+    }
+  }
+
+  // 补齐局域网/私有地址直连兜底（避免规则残缺时内网/NAS/路由器流量误走代理）
+  var hasGeositePrivate = false;
+  var hasGeoipPrivate = false;
+  var existingRules = MY_RULES.concat(myGroupRules, rewrittenProfileRules);
+  for (var pri = 0; pri < existingRules.length; pri++) {
+    if (typeof existingRules[pri] !== 'string') continue;
+    if (/^\s*GEOSITE\s*,\s*private\s*,/i.test(existingRules[pri])) hasGeositePrivate = true;
+    if (/^\s*GEOIP\s*,\s*private\s*,/i.test(existingRules[pri])) hasGeoipPrivate = true;
+    if (hasGeositePrivate && hasGeoipPrivate) break;
+  }
+  var privateRules = [];
+  if (!hasGeositePrivate) privateRules.push('GEOSITE,private,DIRECT');
+  if (!hasGeoipPrivate) privateRules.push('GEOIP,private,DIRECT,no-resolve');
+
+  // 合并顺序：MY_RULES → 地区组规则 → 私有地址兜底 →（防泄露国内/海外 DNS 锁定）→ 重定向后的订阅原规则 → GEOSITE,cn 兜底 → MATCH
   var antiLeakDnsRules = ANTI_LEAK
     ? [
         'IP-CIDR,223.5.5.5/32,DIRECT,no-resolve',
-        'IP-CIDR,119.29.29.29/32,DIRECT,no-resolve'
+        'IP-CIDR,119.29.29.29/32,DIRECT,no-resolve',
+        'IP-CIDR,1.1.1.1/32,' + mainName + ',no-resolve',
+        'IP-CIDR,8.8.8.8/32,' + mainName + ',no-resolve'
       ]
     : [];
-  var rules = MY_RULES.concat(myGroupRules, antiLeakDnsRules, rewrittenProfileRules);
+  var rules = MY_RULES.concat(myGroupRules, privateRules, antiLeakDnsRules, rewrittenProfileRules);
   if (!hadMainGroup) {
     var replaced = false;
     for (var mi = rules.length - 1; mi >= 0; mi--) {
@@ -350,8 +397,12 @@ function main(config) {
       'fake-ip-filter': [
         '*.lan',
         '*.local',
+        '*.arpa',
         'geosite:private',
         'geosite:cn',
+        'geosite:connectivity-check',
+        'geosite:category-ntp',
+        '+.push.apple.com',
         '+.msftconnecttest.com',
         '+.msftncsi.com',
         'time.*.com',
@@ -368,7 +419,8 @@ function main(config) {
         'https://8.8.8.8/dns-query'
       ],
       'nameserver-policy': {
-        'geosite:cn,private': cnDns
+        'geosite:private': ['system'],
+        'geosite:cn': cnDns
       }
     };
 
